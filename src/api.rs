@@ -1,4 +1,5 @@
 use crate::policy::ScanPolicy;
+use crate::report;
 use crate::scanner::{ScanOptions, ScanSnapshot, Scanner, parse_ports};
 use crate::storage::SnapshotStore;
 use std::io::{BufRead, BufReader, Write};
@@ -68,7 +69,7 @@ fn handle_connection(
                 .get("target")
                 .ok_or("target query parameter is required")?;
             match store.latest(requested)? {
-                Some(snapshot) => ("200 OK", snapshot_json(&snapshot)),
+                Some(snapshot) => ("200 OK", report::json(&snapshot)),
                 None => ("404 Not Found", "{\"error\":\"no stored snapshot\"}".into()),
             }
         }
@@ -86,7 +87,7 @@ fn handle_connection(
             };
             let snapshot = Scanner::new(policy).scan(requested, &options)?;
             store.append(&snapshot)?;
-            ("200 OK", snapshot_json(&snapshot))
+            ("200 OK", report::json(&snapshot))
         }
         _ => ("404 Not Found", "{\"error\":\"route not found\"}".into()),
     };
@@ -106,28 +107,5 @@ fn percent_decode(value: &str) -> String {
         .replace("%2C", ",")
         .replace("%3A", ":")
         .replace("%2E", ".")
-}
-fn snapshot_json(snapshot: &ScanSnapshot) -> String {
-    let ports = snapshot
-        .ports
-        .iter()
-        .map(|port| {
-            let state = match port.state {
-                crate::scanner::PortState::Open => "open",
-                crate::scanner::PortState::Closed => "closed",
-                crate::scanner::PortState::Filtered => "filtered",
-                crate::scanner::PortState::Unreachable => "unreachable",
-                crate::scanner::PortState::Unresolved => "unresolved",
-            };
-            format!("{{\"port\":{},\"state\":\"{}\"}}", port.port, state)
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    format!(
-        "{{\"target\":\"{}\",\"scanned_at_unix_ms\":{},\"ports\":[{}]}}",
-        snapshot.target.replace('"', ""),
-        snapshot.scanned_at_unix_ms,
-        ports
-    )
 }
 
