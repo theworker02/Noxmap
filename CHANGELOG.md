@@ -17,6 +17,9 @@
   expose a current-target history view in the Scan workspace.
 - Add durable snapshot-store round-trip coverage and human-friendly relative
   capture times in the desktop history table.
+- Preserve resolved addresses in new local snapshots while retaining support
+  for earlier address-less records; align local API snapshot responses with the
+  documented report JSON schema.
 
 ## Unreleased
 
