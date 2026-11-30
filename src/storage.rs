@@ -2,6 +2,7 @@ use crate::scanner::{PortResult, PortState, ScanSnapshot};
 use crate::service::ServiceIdentity;
 use std::fs::{OpenOptions, create_dir_all};
 use std::io::{BufRead, BufReader, Write};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -85,31 +86,46 @@ fn encode(snapshot: &ScanSnapshot) -> String {
         })
         .collect::<Vec<_>>()
         .join(",");
+    let address = snapshot
+        .resolved_address
+        .map_or_else(String::new, |item| item.to_string());
     format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}",
         snapshot.target.replace('|', ""),
         snapshot.scanned_at_unix_ms,
+        address,
         ports
     )
 }
 fn decode(line: &str) -> Result<ScanSnapshot, String> {
-    let mut chunks = line.splitn(3, '|');
+    let mut chunks = line.splitn(4, '|');
     let target = chunks.next().ok_or("invalid state record")?.into();
     let scanned_at_unix_ms = chunks
         .next()
         .ok_or("invalid state record")?
         .parse()
         .map_err(|_| "invalid timestamp")?;
-    let ports = chunks
-        .next()
-        .unwrap_or_default()
+    let address_or_ports = chunks.next().unwrap_or_default();
+    // The first journal format had no address column. Preserve those existing
+    // local records while writing an address-aware format for new snapshots.
+    let (resolved_address, port_records) = match chunks.next() {
+        Some(port_records) => (
+            (!address_or_ports.is_empty())
+                .then(|| address_or_ports.parse::<SocketAddr>())
+                .transpose()
+                .map_err(|_| "invalid stored address")?,
+            port_records,
+        ),
+        None => (None, address_or_ports),
+    };
+    let ports = port_records
         .split(',')
         .filter(|item| !item.is_empty())
         .map(decode_port)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ScanSnapshot {
         target,
-        resolved_address: None,
+        resolved_address,
         scanned_at_unix_ms,
         ports,
     })
@@ -162,7 +178,7 @@ mod tests {
     fn snapshot(target: &str, timestamp: u128) -> ScanSnapshot {
         ScanSnapshot {
             target: target.into(),
-            resolved_address: None,
+            resolved_address: Some("127.0.0.1:0".parse().expect("fixture address should parse")),
             scanned_at_unix_ms: timestamp,
             ports: vec![PortResult {
                 port: 443,
@@ -203,6 +219,12 @@ mod tests {
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].scanned_at_unix_ms, 1);
         assert_eq!(
+            history[1]
+                .resolved_address
+                .map(|item| item.ip().to_string()),
+            Some("127.0.0.1".into())
+        );
+        assert_eq!(
             history[1].ports[0]
                 .service
                 .as_ref()
@@ -218,6 +240,13 @@ mod tests {
             3
         );
         std::fs::remove_dir_all(&directory).expect("test directory should clean up");
+    }
+
+    #[test]
+    fn reads_legacy_records_without_an_address_column() {
+        let snapshot = decode("loopback|1|443:o:0:https").expect("legacy record should decode");
+        assert!(snapshot.resolved_address.is_none());
+        assert_eq!(snapshot.ports.len(), 1);
     }
 }
 
