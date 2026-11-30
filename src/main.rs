@@ -33,6 +33,7 @@ struct CompatConfig {
     output_all_prefix: Option<String>,
     exclusions: Vec<String>,
     host_discovery: bool,
+    only_open: bool,
 }
 
 fn main() {
@@ -323,6 +324,9 @@ fn compat_scan(first: String, rest: Vec<String>) -> Result<(), String> {
     tokens.extend(rest);
     let config = parse_compat_config(&tokens)?;
     let targets = compat_targets(&config)?;
+    if config.host_discovery && config.only_open {
+        return Err("--open is only available for TCP connect scans, not -sn discovery".into());
+    }
     if let Some(prefix) = &config.output_all_prefix {
         if config.host_discovery {
             return Err("-oA is not available for -sn yet; use -oN or -oG".into());
@@ -331,6 +335,7 @@ fn compat_scan(first: String, rest: Vec<String>) -> Result<(), String> {
             .iter()
             .map(|target| Scanner::new(config.policy).scan(target, &config.options))
             .collect::<Result<Vec<_>, _>>()?;
+        let snapshots = visible_snapshots(&snapshots, config.only_open);
         write_all_reports(prefix, &snapshots)?;
         println!("wrote Noxmap report bundle with prefix {prefix}");
         return Ok(());
@@ -361,6 +366,7 @@ fn parse_compat_config(tokens: &[String]) -> Result<CompatConfig, String> {
             "-sT" | "--connect" => {}
             "-sn" | "--host-discovery" => config.host_discovery = true,
             "-sV" | "--service-version" => config.options.identify_services = true,
+            "--open" => config.only_open = true,
             "-F" | "--fast" => config.options.ports = top_tcp_ports(100)?,
             "--top-ports" => {
                 index += 1;
@@ -525,6 +531,7 @@ fn render_compat_reports(config: &CompatConfig, targets: &[String]) -> Result<St
             .iter()
             .map(|target| Scanner::new(config.policy).scan(target, &config.options))
             .collect::<Result<Vec<_>, _>>()?;
+        let snapshots = visible_snapshots(&snapshots, config.only_open);
         return Ok(format!(
             "[{}]\n",
             snapshots
@@ -537,6 +544,7 @@ fn render_compat_reports(config: &CompatConfig, targets: &[String]) -> Result<St
     let mut rendered = String::new();
     for target in targets {
         let snapshot = Scanner::new(config.policy).scan(target, &config.options)?;
+        let snapshot = visible_snapshot(&snapshot, config.only_open);
         let report = match config.output.as_ref().map(|(_, format)| format) {
             Some(ReportFormat::Xml) => report::xml(&snapshot),
             Some(ReportFormat::Grepable) => report::grepable(&snapshot),
@@ -546,6 +554,24 @@ fn render_compat_reports(config: &CompatConfig, targets: &[String]) -> Result<St
         rendered.push_str(&report);
     }
     Ok(rendered)
+}
+
+fn visible_snapshots(
+    snapshots: &[noxmap::ScanSnapshot],
+    only_open: bool,
+) -> Vec<noxmap::ScanSnapshot> {
+    snapshots
+        .iter()
+        .map(|snapshot| visible_snapshot(snapshot, only_open))
+        .collect()
+}
+
+fn visible_snapshot(snapshot: &noxmap::ScanSnapshot, only_open: bool) -> noxmap::ScanSnapshot {
+    let mut visible = snapshot.clone();
+    if only_open {
+        visible.ports.retain(|port| port.state == PortState::Open);
+    }
+    visible
 }
 
 fn render_discovery_reports(config: &CompatConfig, targets: &[String]) -> Result<String, String> {
@@ -673,7 +699,7 @@ fn scan_or_watch(
 
 fn print_help() {
     println!(
-        "Noxmap — local-first network inventory\n\nUSAGE:\n  noxmap scan <target|ipv4-cidr> [scan options]\n  noxmap scan -iL <inventory.txt> [scan options]\n  noxmap watch <target> [scan options] [--interval-secs 60]\n  noxmap diff <target> [--state-dir .noxmap]\n  noxmap audit <baseline.noxbaseline> [--allow-public]\n  noxmap fingerprint <target> [scan options]\n  noxmap topology <target>\n  noxmap script <file.nox> <target> [scan options]\n  noxmap api [loopback-port]\n  noxmap -sT <target> [-p <ports>] [-oN|-oX|-oG|-oJ <file> | -oA <prefix>]\n\nSCAN OPTIONS: --ports 22,80,443 --timeout-ms 800 --concurrency 32 --state-dir .noxmap --json --allow-public\nTARGET INPUT: IPv4 CIDR and -iL inventories are bounded to 256 targets. Use --exclude <host-or-cidr> or --excludefile <path> to remove authorized inventory entries."
+        "Noxmap — local-first network inventory\n\nUSAGE:\n  noxmap scan <target|ipv4-cidr> [scan options]\n  noxmap scan -iL <inventory.txt> [scan options]\n  noxmap watch <target> [scan options] [--interval-secs 60]\n  noxmap diff <target> [--state-dir .noxmap]\n  noxmap audit <baseline.noxbaseline> [--allow-public]\n  noxmap fingerprint <target> [scan options]\n  noxmap topology <target>\n  noxmap script <file.nox> <target> [scan options]\n  noxmap api [loopback-port]\n  noxmap -sT <target> [-p <ports>] [--open] [-oN|-oX|-oG|-oJ <file> | -oA <prefix>]\n\nSCAN OPTIONS: --ports 22,80,443 --timeout-ms 800 --concurrency 32 --state-dir .noxmap --json --allow-public\nTARGET INPUT: IPv4 CIDR and -iL inventories are bounded to 256 targets. Use --exclude <host-or-cidr> or --excludefile <path> to remove authorized inventory entries."
     );
 }
 fn print_human(snapshot: &noxmap::ScanSnapshot) {
@@ -701,7 +727,8 @@ fn print_human(snapshot: &noxmap::ScanSnapshot) {
 }
 #[cfg(test)]
 mod tests {
-    use super::{command_targets, parse_compat_config};
+    use super::{command_targets, parse_compat_config, visible_snapshot};
+    use noxmap::scanner::{PortResult, PortState, ScanSnapshot};
 
     #[test]
     fn accepts_bounded_cidr_as_a_scan_target() {
@@ -783,6 +810,37 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn compatibility_open_filter_keeps_only_open_ports() {
+        let config = parse_compat_config(&["-sT".into(), "--open".into(), "127.0.0.1".into()])
+            .expect("open filter should parse");
+        assert!(config.only_open);
+        let visible = visible_snapshot(
+            &ScanSnapshot {
+                target: "loopback".into(),
+                resolved_address: None,
+                scanned_at_unix_ms: 0,
+                ports: vec![
+                    PortResult {
+                        port: 22,
+                        state: PortState::Open,
+                        latency_ms: None,
+                        service: None,
+                    },
+                    PortResult {
+                        port: 23,
+                        state: PortState::Closed,
+                        latency_ms: None,
+                        service: None,
+                    },
+                ],
+            },
+            true,
+        );
+        assert_eq!(visible.ports.len(), 1);
+        assert_eq!(visible.ports[0].port, 22);
     }
 }
 
