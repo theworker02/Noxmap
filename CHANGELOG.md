@@ -20,6 +20,8 @@
 - Preserve resolved addresses in new local snapshots while retaining support
   for earlier address-less records; align local API snapshot responses with the
   documented report JSON schema.
+- Add Noxmap compatibility `--open` report filtering for concise inventories
+  without changing the bounded TCP collection behavior.
 
 ## Unreleased
 
