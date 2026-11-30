@@ -137,7 +137,7 @@ Supported compatibility options are `-sT`, `-sV`, `-sn`, `-p`, `-F`, `--top-port
 | Target handling | Accepts a hostname/IP, a capped IPv4 CIDR, or an `-iL` inventory. Target lists can remove exact hosts and IPv4 CIDRs with exclusions. |
 | Host discovery | Provides a bounded TCP reachability mode through `discover` and `-sn`; a connection refusal can prove a host responded. |
 | Reports | Prints human-readable output and supports a shared JSON schema from native `--json` and compatibility `-oJ`, plus normal (`-oN`), XML (`-oX`), and line-oriented grepable (`-oG`) reports. |
-| Monitoring and comparison | Saves local snapshots, emits changes during `watch`, and provides `diff` to compare the two most recent snapshots for a target. |
+| Monitoring and comparison | Saves local snapshots with their resolved address, emits changes during `watch`, and provides `diff` to compare the two most recent snapshots for a target. |
 | Desired-state assurance | Audits versioned `.noxbaseline` expectations and reports open/closed port drift. |
 | Local integration | Exposes a loopback-only HTTP API for local automation and a data-only `.nox` script format for constrained checks. |
 | Companion client | Provides `noxcat`, a bounded TCP diagnostic client for authorized one-to-one protocol checks. |
@@ -238,7 +238,7 @@ noxmap api [loopback-port]
 
 `watch` and `scan` persist results in `.noxmap/snapshots.noxlog` by default; a later run uses the prior stored snapshot for change detection. `fingerprint` reports only service-derived, low-confidence evidence. `topology` invokes the platform traceroute command only when the user explicitly calls it.
 
-The local API binds only to `127.0.0.1:8421` by default. It provides `GET /health`, `GET /v1/latest?target=<target>`, and `POST /v1/scan?target=<target>&ports=80,443`.
+The local API binds only to `127.0.0.1:8421` by default. It provides `GET /health`, `GET /v1/latest?target=<target>`, and `POST /v1/scan?target=<target>&ports=80,443`. Snapshot endpoints use the same stable JSON schema as CLI reports, including resolved address and service evidence.
 
 Scripts are data-only `.nox` manifests, not shell code. Supported actions are `open-port:<port>`, `service:<name>`, and `banner:<port>`:
 
