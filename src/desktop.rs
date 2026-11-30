@@ -314,12 +314,19 @@ fn draw_history(ui: &mut egui::Ui, app: &NoxmapDesktop) {
             .show(ui, |ui| {
                 ui.strong("CAPTURED");
                 ui.strong("TARGET");
+                ui.strong("ADDRESS");
                 ui.strong("OPEN");
                 ui.strong("PORTS");
                 ui.end_row();
                 for snapshot in app.history.iter().rev().take(4) {
                     ui.label(snapshot_age(snapshot.scanned_at_unix_ms));
                     ui.label(&snapshot.target);
+                    ui.label(
+                        snapshot.resolved_address.map_or_else(
+                            || "unresolved".into(),
+                            |address| address.ip().to_string(),
+                        ),
+                    );
                     ui.label(count_state(snapshot, &PortState::Open).to_string());
                     ui.label(snapshot.ports.len().to_string());
                     ui.end_row();
