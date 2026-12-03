@@ -1,6 +1,6 @@
 use crate::policy::ScanPolicy;
 use crate::service::{ServiceIdentity, identify, port_hint};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -78,7 +78,7 @@ impl Scanner {
     pub fn scan(&self, target: &str, options: &ScanOptions) -> Result<ScanSnapshot, String> {
         self.policy
             .validate(target, options.ports.len(), options.concurrency)?;
-        let addresses = format!("{target}:0")
+        let addresses = address_lookup_input(target)
             .to_socket_addrs()
             .map_err(|error| format!("could not resolve target: {error}"))?
             .collect::<Vec<_>>();
@@ -143,6 +143,17 @@ impl Scanner {
                 .as_millis(),
             ports,
         })
+    }
+}
+
+/// Formats a scan target for Rust's socket resolver.
+///
+/// IPv6 literals need brackets when a port is appended. Hostnames and IPv4
+/// literals retain the conventional `host:port` form.
+fn address_lookup_input(target: &str) -> String {
+    match target.parse::<IpAddr>() {
+        Ok(IpAddr::V6(_)) => format!("[{target}]:0"),
+        Ok(IpAddr::V4(_)) | Err(_) => format!("{target}:0"),
     }
 }
 
@@ -239,6 +250,12 @@ mod tests {
     fn returns_the_requested_common_port_profile_size() {
         assert_eq!(top_tcp_ports(3).unwrap(), vec![80, 443, 22]);
         assert!(top_tcp_ports(0).is_err());
+    }
+    #[test]
+    fn brackets_ipv6_literals_for_resolution() {
+        assert_eq!(address_lookup_input("::1"), "[::1]:0");
+        assert_eq!(address_lookup_input("127.0.0.1"), "127.0.0.1:0");
+        assert_eq!(address_lookup_input("localhost"), "localhost:0");
     }
 }
 
