@@ -101,13 +101,14 @@ noxmap diff <target> [--state-dir .noxmap]
 
 Port specifications accept comma-separated ports and inclusive ranges, for example `22,80,443,8000-8100`. The default is a small inventory-oriented set of common TCP services.
 
-Target inputs accept one hostname/IP address, a bounded IPv4 CIDR, or a newline-delimited `-iL` inventory. Empty lines and lines beginning with `#` are ignored. CIDR and inventory expansion are capped at 256 targets so an accidental broad range cannot trigger an uncontrolled scan. `watch` deliberately remains one-target-per-process so each saved change history is unambiguous.
+Target inputs accept one hostname/IP address, a bounded IPv4 or IPv6 CIDR, or a newline-delimited `-iL` inventory. Empty lines and lines beginning with `#` are ignored. CIDR and inventory expansion are capped at 256 targets so an accidental broad range cannot trigger an uncontrolled scan. `watch` deliberately remains one-target-per-process so each saved change history is unambiguous.
 
-Use exclusions to keep known or out-of-scope devices out of an otherwise authorized inventory. Exact hostnames/IP addresses and IPv4 CIDRs are supported. An exclusion list uses the same newline-and-comment convention as an input inventory.
+Use exclusions to keep known or out-of-scope devices out of an otherwise authorized inventory. Exact hostnames/IP addresses and IPv4 or IPv6 CIDRs are supported. An exclusion list uses the same newline-and-comment convention as an input inventory.
 
 ```powershell
 cargo run -- scan -iL .\inventory.txt --exclude 192.168.50.0/24
 cargo run -- scan -iL .\inventory.txt --excludefile .\out-of-scope.txt
+cargo run -- scan fd00::/126 --ports 22,443 --exclude fd00::2
 ```
 
 ### TCP-connect compatibility invocation
@@ -135,7 +136,7 @@ Supported compatibility options are `-sT`, `-sV`, `-sn`, `-p`, `-F`, `--top-port
 | --- | --- |
 | TCP port inventory | Performs bounded, concurrent TCP connection attempts and reports open, closed, filtered, unreachable, or unresolved outcomes where the operating system exposes enough information. |
 | Service identification | Uses a restrained original probe set for HTTP, FTP, SMTP, POP3, IMAP, Redis, memcached, and banner-first SSH/VNC/AMQP services, then records short protocol evidence, cautiously parsed product/version fields when a banner supplies them, or a well-known-port hint. Native scans identify by default; the compatibility command requires `-sV`. It does not run arbitrary payloads, credentials, or another project's probe database. |
-| Target handling | Accepts a hostname/IP, a capped IPv4 CIDR, or an `-iL` inventory. Target lists can remove exact hosts and IPv4 CIDRs with exclusions. |
+| Target handling | Accepts a hostname/IP, a capped IPv4 or IPv6 CIDR, or an `-iL` inventory. Target lists can remove exact hosts and IPv4/IPv6 CIDRs with exclusions. |
 | Host discovery | Provides a bounded TCP reachability mode through `discover` and `-sn`; a connection refusal can prove a host responded. |
 | Reports | Prints human-readable output and supports a shared JSON schema from native `--json` and compatibility `-oJ`, plus normal (`-oN`), XML (`-oX`), and line-oriented grepable (`-oG`) reports. |
 | Monitoring and comparison | Saves local snapshots with their resolved address, emits changes during `watch`, and provides `diff` to compare the two most recent snapshots for a target. |
