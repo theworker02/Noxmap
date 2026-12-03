@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Expand clean-room target semantics to bounded IPv6 CIDRs and IPv6 CIDR
+  exclusions, and correctly bracket IPv6 literals for TCP resolution.
+
 - Add an original Noxmap wordmark, editable architecture and lifecycle SVG
   diagrams, verified-fact README badges, and a visual-capture policy.
 - Expand Noxmap's original safe service-identification layer with banner-first
