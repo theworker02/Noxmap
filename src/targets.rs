@@ -1,38 +1,79 @@
-/// Expands one IPv4 CIDR target into individual host addresses.
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// Expands one IPv4 or IPv6 CIDR target into individual host addresses.
 ///
 /// Noxmap deliberately bounds expansion so a mistyped prefix cannot trigger an
 /// uncontrolled scan. Callers may raise the limit only with explicit policy.
 ///
 /// # Errors
 ///
-/// Returns an error for invalid IPv4 CIDR syntax or a range larger than `max_hosts`.
+/// Returns an error for invalid CIDR syntax or a range larger than `max_hosts`.
 pub fn expand_cidr(input: &str, max_hosts: usize) -> Result<Vec<String>, String> {
     let Some((address, prefix)) = input.split_once('/') else {
         return Ok(vec![input.to_string()]);
     };
-    let ip = address
-        .parse::<std::net::Ipv4Addr>()
-        .map_err(|_| "only IPv4 CIDR targets are currently supported")?;
     let prefix = prefix
         .parse::<u8>()
         .map_err(|_| "CIDR prefix must be a number")?;
-    if prefix > 32 {
-        return Err("CIDR prefix must be between 0 and 32".into());
+    match address.parse::<IpAddr>() {
+        Ok(IpAddr::V4(address)) => expand_ipv4(address, prefix, max_hosts),
+        Ok(IpAddr::V6(address)) => expand_ipv6(address, prefix, max_hosts),
+        Err(_) => Err("CIDR targets must use an IPv4 or IPv6 address".into()),
     }
-    let size = 1_u64 << (32 - prefix);
-    if size > max_hosts as u64 {
+}
+
+fn expand_ipv4(address: Ipv4Addr, prefix: u8, max_hosts: usize) -> Result<Vec<String>, String> {
+    if prefix > 32 {
+        return Err("IPv4 CIDR prefix must be between 0 and 32".into());
+    }
+    let size = bounded_cidr_size(32, prefix, max_hosts)?;
+    let host_bits = 32 - prefix;
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << host_bits
+    };
+    let base = u32::from(address) & mask;
+    (0..size)
+        .map(|offset| {
+            let offset = u32::try_from(offset)
+                .map_err(|_| "IPv4 CIDR expansion exceeds address capacity")?;
+            Ok(Ipv4Addr::from(base + offset).to_string())
+        })
+        .collect()
+}
+
+fn expand_ipv6(address: Ipv6Addr, prefix: u8, max_hosts: usize) -> Result<Vec<String>, String> {
+    if prefix > 128 {
+        return Err("IPv6 CIDR prefix must be between 0 and 128".into());
+    }
+    let size = bounded_cidr_size(128, prefix, max_hosts)?;
+    let host_bits = 128 - prefix;
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u128::MAX << host_bits
+    };
+    let base = u128::from(address) & mask;
+    (0..size)
+        .map(|offset| Ok(Ipv6Addr::from(base + offset as u128).to_string()))
+        .collect()
+}
+
+fn bounded_cidr_size(bits: u8, prefix: u8, max_hosts: usize) -> Result<usize, String> {
+    let host_bits = bits - prefix;
+    if host_bits >= 128 {
+        return Err(format!(
+            "CIDR expansion exceeds the Noxmap limit of {max_hosts} targets"
+        ));
+    }
+    let size = 1_u128 << host_bits;
+    if size > max_hosts as u128 {
         return Err(format!(
             "CIDR expands to {size} hosts, exceeding the Noxmap limit of {max_hosts}"
         ));
     }
-    let base = u32::from(ip) & (!0_u32 << (32 - prefix));
-    (0..size)
-        .map(|offset| {
-            let offset =
-                u32::try_from(offset).map_err(|_| "CIDR range is too large for IPv4 expansion")?;
-            Ok(std::net::Ipv4Addr::from(base + offset).to_string())
-        })
-        .collect()
+    usize::try_from(size).map_err(|_| "CIDR expansion exceeds platform capacity".into())
 }
 
 /// Reads a newline-delimited inventory. Empty lines and `#` comments are ignored.
@@ -52,6 +93,11 @@ pub fn targets_from_file(path: &std::path::Path, max_hosts: usize) -> Result<Vec
         let remaining = max_hosts
             .checked_sub(targets.len())
             .ok_or_else(|| format!("target list exceeds the Noxmap limit of {max_hosts}"))?;
+        if remaining == 0 {
+            return Err(format!(
+                "target list exceeds the Noxmap limit of {max_hosts}"
+            ));
+        }
         targets.extend(expand_cidr(item, remaining)?);
     }
     if targets.is_empty() {
@@ -61,7 +107,7 @@ pub fn targets_from_file(path: &std::path::Path, max_hosts: usize) -> Result<Vec
 }
 
 /// Reads newline-delimited exclusion expressions. Expressions may be an exact
-/// hostname/IP address or an IPv4 CIDR. Empty lines and comments are ignored.
+/// hostname/IP address or an IPv4/IPv6 CIDR. Empty lines and comments are ignored.
 ///
 /// # Errors
 ///
@@ -77,7 +123,7 @@ pub fn exclusions_from_file(path: &std::path::Path) -> Result<Vec<String>, Strin
         .collect())
 }
 
-/// Removes targets matched by exact hostname/IP expressions or IPv4 CIDRs.
+/// Removes targets matched by exact hostname/IP expressions or IPv4/IPv6 CIDRs.
 ///
 /// # Errors
 ///
@@ -112,21 +158,23 @@ pub fn apply_exclusions(
 }
 
 fn validate_exclusion(expression: &str) -> Result<(), String> {
-    if expression.contains('/') {
-        let (address, prefix) = expression
-            .split_once('/')
-            .ok_or_else(|| format!("invalid exclusion: {expression}"))?;
-        address
-            .parse::<std::net::Ipv4Addr>()
-            .map_err(|_| format!("only IPv4 CIDR exclusions are supported: {expression}"))?;
-        let prefix = prefix
-            .parse::<u8>()
-            .map_err(|_| format!("invalid exclusion prefix: {expression}"))?;
-        if prefix > 32 {
-            return Err(format!(
-                "exclusion prefix must be between 0 and 32: {expression}"
-            ));
-        }
+    let Some((address, prefix)) = expression.split_once('/') else {
+        return Ok(());
+    };
+    let address = address
+        .parse::<IpAddr>()
+        .map_err(|_| format!("CIDR exclusions must use an IPv4 or IPv6 address: {expression}"))?;
+    let prefix = prefix
+        .parse::<u8>()
+        .map_err(|_| format!("invalid exclusion prefix: {expression}"))?;
+    let max_prefix = match address {
+        IpAddr::V4(_) => 32,
+        IpAddr::V6(_) => 128,
+    };
+    if prefix > max_prefix {
+        return Err(format!(
+            "exclusion prefix must be between 0 and {max_prefix}: {expression}"
+        ));
     }
     Ok(())
 }
@@ -135,46 +183,72 @@ fn matches(target: &str, expression: &str) -> bool {
     let Some((address, prefix)) = expression.split_once('/') else {
         return target.eq_ignore_ascii_case(expression);
     };
-    let Ok(target) = target.parse::<std::net::Ipv4Addr>() else {
+    let Ok(target) = target.parse::<IpAddr>() else {
         return false;
     };
-    let Ok(base) = address.parse::<std::net::Ipv4Addr>() else {
+    let Ok(base) = address.parse::<IpAddr>() else {
         return false;
     };
     let Ok(prefix) = prefix.parse::<u8>() else {
         return false;
     };
-    let mask = if prefix == 0 {
-        0
-    } else {
-        u32::MAX << (32 - prefix)
-    };
-    (u32::from(target) & mask) == (u32::from(base) & mask)
+    match (target, base) {
+        (IpAddr::V4(target), IpAddr::V4(base)) if prefix <= 32 => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u32::MAX << (32 - prefix)
+            };
+            (u32::from(target) & mask) == (u32::from(base) & mask)
+        }
+        (IpAddr::V6(target), IpAddr::V6(base)) if prefix <= 128 => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u128::MAX << (128 - prefix)
+            };
+            (u128::from(target) & mask) == (u128::from(base) & mask)
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn expands_small_cidr() {
+    fn expands_small_ipv4_cidr() {
         assert_eq!(
             expand_cidr("192.0.2.0/30", 4).unwrap(),
             vec!["192.0.2.0", "192.0.2.1", "192.0.2.2", "192.0.2.3"]
         );
     }
+
     #[test]
-    fn bounds_large_cidr() {
-        assert!(expand_cidr("192.0.2.0/24", 8).is_err());
+    fn expands_small_ipv6_cidr() {
+        assert_eq!(
+            expand_cidr("fd00::2/126", 4).unwrap(),
+            vec!["fd00::", "fd00::1", "fd00::2", "fd00::3"]
+        );
     }
+
     #[test]
-    fn applies_exact_and_cidr_exclusions() {
+    fn bounds_large_cidrs_in_both_address_families() {
+        assert!(expand_cidr("192.0.2.0/24", 8).is_err());
+        assert!(expand_cidr("fd00::/64", 8).is_err());
+    }
+
+    #[test]
+    fn applies_exact_and_dual_stack_cidr_exclusions() {
         let kept = apply_exclusions(
             vec![
                 "192.0.2.5".into(),
                 "192.0.3.5".into(),
+                "fd00::5".into(),
                 "router.local".into(),
             ],
-            &["192.0.2.0/24,router.local".into()],
+            &["192.0.2.0/24,fd00::/64,router.local".into()],
         )
         .unwrap();
         assert_eq!(kept, vec!["192.0.3.5"]);
