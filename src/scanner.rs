@@ -78,7 +78,7 @@ impl Scanner {
     pub fn scan(&self, target: &str, options: &ScanOptions) -> Result<ScanSnapshot, String> {
         self.policy
             .validate(target, options.ports.len(), options.concurrency)?;
-        let addresses = address_lookup_input(target)
+        let addresses = socket_lookup_input(target, 0)
             .to_socket_addrs()
             .map_err(|error| format!("could not resolve target: {error}"))?
             .collect::<Vec<_>>();
@@ -146,14 +146,15 @@ impl Scanner {
     }
 }
 
-/// Formats a scan target for Rust's socket resolver.
+/// Formats a target and TCP port for Rust's socket resolver.
 ///
 /// IPv6 literals need brackets when a port is appended. Hostnames and IPv4
 /// literals retain the conventional `host:port` form.
-fn address_lookup_input(target: &str) -> String {
+#[must_use]
+pub fn socket_lookup_input(target: &str, port: u16) -> String {
     match target.parse::<IpAddr>() {
-        Ok(IpAddr::V6(_)) => format!("[{target}]:0"),
-        Ok(IpAddr::V4(_)) | Err(_) => format!("{target}:0"),
+        Ok(IpAddr::V6(_)) => format!("[{target}]:{port}"),
+        Ok(IpAddr::V4(_)) | Err(_) => format!("{target}:{port}"),
     }
 }
 
@@ -252,10 +253,10 @@ mod tests {
         assert!(top_tcp_ports(0).is_err());
     }
     #[test]
-    fn brackets_ipv6_literals_for_resolution() {
-        assert_eq!(address_lookup_input("::1"), "[::1]:0");
-        assert_eq!(address_lookup_input("127.0.0.1"), "127.0.0.1:0");
-        assert_eq!(address_lookup_input("localhost"), "localhost:0");
+    fn formats_ipv6_literals_for_resolution() {
+        assert_eq!(socket_lookup_input("::1", 443), "[::1]:443");
+        assert_eq!(socket_lookup_input("127.0.0.1", 443), "127.0.0.1:443");
+        assert_eq!(socket_lookup_input("localhost", 443), "localhost:443");
     }
 }
 
