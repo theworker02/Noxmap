@@ -4,6 +4,8 @@
 
 - Expand clean-room target semantics to bounded IPv6 CIDRs and IPv6 CIDR
   exclusions, and correctly bracket IPv6 literals for TCP resolution.
+- Share IPv6-aware socket target formatting across the scanner, `noxcat`, and
+  `noxping`, so every TCP companion accepts IPv6 literals.
 
 - Add an original Noxmap wordmark, editable architecture and lifecycle SVG
   diagrams, verified-fact README badges, and a visual-capture policy.
