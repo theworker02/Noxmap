@@ -35,6 +35,7 @@ struct CompatConfig {
     output_all_prefix: Option<String>,
     exclusions: Vec<String>,
     host_discovery: bool,
+    list_targets: bool,
     only_open: bool,
 }
 
@@ -323,12 +324,23 @@ fn compat_scan(first: String, rest: Vec<String>) -> Result<(), String> {
     tokens.extend(rest);
     let config = parse_compat_config(&tokens)?;
     let targets = compat_targets(&config)?;
+    if config.list_targets && config.host_discovery {
+        return Err("choose either -sL target listing or -sn host discovery".into());
+    }
+    if config.list_targets && config.only_open {
+        return Err("--open is not available for -sL target listing".into());
+    }
     if config.host_discovery && config.only_open {
         return Err("--open is only available for TCP connect scans, not -sn discovery".into());
     }
     if let Some(prefix) = &config.output_all_prefix {
         if config.host_discovery {
             return Err("-oA is not available for -sn yet; use -oN or -oG".into());
+        }
+        if config.list_targets {
+            write_all_target_list_reports(prefix, &targets)?;
+            println!("wrote Noxmap target list bundle with prefix {prefix}");
+            return Ok(());
         }
         let snapshots = targets
             .iter()
@@ -339,7 +351,9 @@ fn compat_scan(first: String, rest: Vec<String>) -> Result<(), String> {
         println!("wrote Noxmap report bundle with prefix {prefix}");
         return Ok(());
     }
-    let rendered = if config.host_discovery {
+    let rendered = if config.list_targets {
+        render_target_list_reports(&config, &targets)
+    } else if config.host_discovery {
         render_discovery_reports(&config, &targets)?
     } else {
         render_compat_reports(&config, &targets)?
@@ -364,6 +378,7 @@ fn parse_compat_config(tokens: &[String]) -> Result<CompatConfig, String> {
         match tokens[index].as_str() {
             "-sT" | "--connect" => {}
             "-sn" | "--host-discovery" => config.host_discovery = true,
+            "-sL" | "--list-targets" => config.list_targets = true,
             "-sV" | "--service-version" => config.options.identify_services = true,
             "--open" => config.only_open = true,
             "-F" | "--fast" => config.options.ports = top_tcp_ports(100)?,
@@ -518,6 +533,28 @@ fn write_all_reports(prefix: &str, snapshots: &[noxmap::ScanSnapshot]) -> Result
             .map_err(|error| format!("could not write {suffix} report: {error}"))?;
     }
     Ok(())
+}
+
+fn write_all_target_list_reports(prefix: &str, targets: &[String]) -> Result<(), String> {
+    for (suffix, contents) in [
+        (".nmap", report::target_list_normal(targets)),
+        (".xml", report::target_list_xml(targets)),
+        (".grep", report::target_list_grepable(targets)),
+        (".json", report::target_list_json(targets)),
+    ] {
+        std::fs::write(format!("{prefix}{suffix}"), contents)
+            .map_err(|error| format!("could not write {suffix} target list: {error}"))?;
+    }
+    Ok(())
+}
+
+fn render_target_list_reports(config: &CompatConfig, targets: &[String]) -> String {
+    match config.output.as_ref().map(|(_, format)| format) {
+        Some(ReportFormat::Xml) => report::target_list_xml(targets),
+        Some(ReportFormat::Grepable) => report::target_list_grepable(targets),
+        Some(ReportFormat::Json) => report::target_list_json(targets),
+        _ => report::target_list_normal(targets),
+    }
 }
 
 fn render_compat_reports(config: &CompatConfig, targets: &[String]) -> Result<String, String> {
@@ -698,7 +735,7 @@ fn scan_or_watch(
 
 fn print_help() {
     println!(
-        "Noxmap — local-first network inventory\n\nUSAGE:\n  noxmap scan <target|ip-cidr> [scan options]\n  noxmap scan -iL <inventory.txt> [scan options]\n  noxmap watch <target> [scan options] [--interval-secs 60]\n  noxmap diff <target> [--state-dir .noxmap]\n  noxmap audit <baseline.noxbaseline> [--allow-public]\n  noxmap fingerprint <target> [scan options]\n  noxmap topology <target>\n  noxmap script <file.nox> <target> [scan options]\n  noxmap api [loopback-port]\n  noxmap -sT <target> [-p <ports>] [--open] [-oN|-oX|-oG|-oJ <file> | -oA <prefix>]\n\nSCAN OPTIONS: --ports 22,80,443 --timeout-ms 800 --concurrency 32 --state-dir .noxmap --json --allow-public\nTARGET INPUT: IPv4/IPv6 CIDRs and -iL inventories are bounded to 256 targets. Use --exclude <host-or-cidr> or --excludefile <path> to remove authorized inventory entries."
+        "Noxmap — local-first network inventory\n\nUSAGE:\n  noxmap scan <target...> [scan options]\n  noxmap scan -iL <inventory.txt> [scan options]\n  noxmap watch <target> [scan options] [--interval-secs 60]\n  noxmap diff <target> [--state-dir .noxmap]\n  noxmap audit <baseline.noxbaseline> [--allow-public]\n  noxmap fingerprint <target> [scan options]\n  noxmap topology <target>\n  noxmap script <file.nox> <target> [scan options]\n  noxmap api [loopback-port]\n  noxmap -sT <target...> [-p <ports>] [--open] [-oN|-oX|-oG|-oJ <file> | -oA <prefix>]\n  noxmap -sL <target...> [-iL <inventory>] [-oN|-oX|-oG|-oJ <file> | -oA <prefix>]\n\nSCAN OPTIONS: --ports 22,80,443 --timeout-ms 800 --concurrency 32 --state-dir .noxmap --json --allow-public\nTARGET INPUT: IPv4/IPv6 CIDRs and -iL inventories are bounded to 256 targets. Use --exclude <host-or-cidr> or --excludefile <path> to remove authorized inventory entries."
     );
 }
 fn print_human(snapshot: &noxmap::ScanSnapshot) {
@@ -726,7 +763,10 @@ fn print_human(snapshot: &noxmap::ScanSnapshot) {
 }
 #[cfg(test)]
 mod tests {
-    use super::{command_targets, compat_targets, parse_compat_config, visible_snapshot};
+    use super::{
+        command_targets, compat_targets, parse_compat_config, render_target_list_reports,
+        visible_snapshot,
+    };
     use noxmap::scanner::{PortResult, PortState, ScanSnapshot};
 
     #[test]
@@ -809,6 +849,24 @@ mod tests {
         assert_eq!(
             config.output.expect("output should be present").0,
             "discovery.grep"
+        );
+    }
+
+    #[test]
+    fn compatibility_list_scan_is_connection_free_and_structured() {
+        let config = parse_compat_config(&[
+            "-sL".into(),
+            "127.0.0.1".into(),
+            "::1".into(),
+            "-oJ".into(),
+            "targets.json".into(),
+        ])
+        .expect("list scan should parse");
+        assert!(config.list_targets);
+        let targets = compat_targets(&config).expect("list targets should expand");
+        assert_eq!(
+            render_target_list_reports(&config, &targets),
+            "{\"schema\":1,\"mode\":\"list\",\"targets\":[\"127.0.0.1\",\"::1\"]}\n"
         );
     }
 
