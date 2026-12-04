@@ -24,6 +24,7 @@ Implemented: TCP connect scanning, bounded port lists/ranges, Noxmap-maintained
 fast/top-port profiles, hostname scope validation, a bounded clean-room
 protocol-identification set, normal/XML/grepable/JSON reports, one-scan `-oA`
 report bundles, `--open` report filtering, bounded IPv4/IPv6 CIDR expansion,
+multiple target specifications and `-iL` inventories in one bounded command,
 target-list parsing and exclusions, bounded TCP host discovery, monitoring
 snapshots, local snapshot comparison, an optional native desktop Scan workspace,
 authorized bounded TCP companion utilities, desired-state audits, and a local API.
