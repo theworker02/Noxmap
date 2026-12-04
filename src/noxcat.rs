@@ -1,6 +1,7 @@
 //! Bounded TCP diagnostic client for authorized Noxmap workflows.
 
 use noxmap::ScanPolicy;
+use noxmap::scanner::socket_lookup_input;
 use std::env;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -36,7 +37,7 @@ fn run() -> Result<(), String> {
         ..ScanPolicy::default()
     };
     policy.validate(&target, 1, 1)?;
-    let address = format!("{target}:{port}")
+    let address = socket_lookup_input(&target, port)
         .to_socket_addrs()
         .map_err(|error| format!("could not resolve target: {error}"))?
         .next()
