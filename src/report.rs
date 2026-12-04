@@ -128,6 +128,50 @@ pub fn grepable(snapshot: &ScanSnapshot) -> String {
     format!("Host: {} ({address})\tPorts: {ports}\n", snapshot.target)
 }
 
+/// Renders an explicit target review without opening network connections.
+#[must_use]
+pub fn target_list_normal(targets: &[String]) -> String {
+    let mut output = String::from("Noxmap target list (no network connections)\n");
+    for target in targets {
+        let _ = writeln!(output, "Host: {target}");
+    }
+    output
+}
+
+/// Renders target review entries in Noxmap's compact line-oriented format.
+#[must_use]
+pub fn target_list_grepable(targets: &[String]) -> String {
+    let mut output = String::new();
+    for target in targets {
+        let _ = writeln!(output, "Host: {target}\tStatus: listed");
+    }
+    output
+}
+
+/// Renders a stable JSON target-review document without resolving or scanning.
+#[must_use]
+pub fn target_list_json(targets: &[String]) -> String {
+    let targets = targets
+        .iter()
+        .map(|target| json_string(target))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{{\"schema\":1,\"mode\":\"list\",\"targets\":[{targets}]}}\n")
+}
+
+/// Renders a Noxmap XML target-review document without resolving or scanning.
+#[must_use]
+pub fn target_list_xml(targets: &[String]) -> String {
+    let targets = targets
+        .iter()
+        .map(|target| format!("  <target value=\"{}\"/>", escape(target)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<noxmaprun schema=\"1\" mode=\"list\">\n{targets}\n</noxmaprun>\n"
+    )
+}
+
 #[must_use]
 pub fn state_name(state: &PortState) -> &'static str {
     match state {
@@ -230,6 +274,17 @@ mod tests {
         let document = xml_many(&[snapshot.clone(), snapshot]);
         assert_eq!(document.matches("<noxmaprun").count(), 1);
         assert_eq!(document.matches("<host ").count(), 2);
+    }
+
+    #[test]
+    fn target_list_reports_do_not_reuse_scan_records() {
+        let targets = vec!["127.0.0.1".into(), "host\"name".into()];
+        assert!(target_list_normal(&targets).contains("no network connections"));
+        assert_eq!(
+            target_list_json(&targets),
+            "{\"schema\":1,\"mode\":\"list\",\"targets\":[\"127.0.0.1\",\"host\\\"name\"]}\n"
+        );
+        assert!(target_list_xml(&targets).contains("host&quot;name"));
     }
 }
 
