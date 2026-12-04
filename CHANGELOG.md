@@ -8,6 +8,8 @@
   `noxping`, so every TCP companion accepts IPv6 literals.
 - Accept multiple hostname/IP/CIDR target specifications alongside an `-iL`
   inventory in native and compatibility scans, with one combined 256-target cap.
+- Add a no-connection `-sL` compatibility target-review mode with Noxmap normal,
+  XML, grepable, JSON, and `-oA` bundle output.
 
 - Add an original Noxmap wordmark, editable architecture and lifecycle SVG
   diagrams, verified-fact README badges, and a visual-capture policy.
