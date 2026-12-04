@@ -1,6 +1,7 @@
 //! Bounded TCP reachability and timing utility for authorized diagnostics.
 
 use noxmap::ScanPolicy;
+use noxmap::scanner::socket_lookup_input;
 use std::env;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::thread;
@@ -36,7 +37,7 @@ fn run() -> Result<(), String> {
         ..ScanPolicy::default()
     };
     policy.validate(&target, 1, 1)?;
-    let address = format!("{target}:{port}")
+    let address = socket_lookup_input(&target, port)
         .to_socket_addrs()
         .map_err(|error| format!("could not resolve target: {error}"))?
         .next()
