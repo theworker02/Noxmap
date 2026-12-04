@@ -76,20 +76,21 @@ fn bounded_cidr_size(bits: u8, prefix: u8, max_hosts: usize) -> Result<usize, St
     usize::try_from(size).map_err(|_| "CIDR expansion exceeds platform capacity".into())
 }
 
-/// Reads a newline-delimited inventory. Empty lines and `#` comments are ignored.
+/// Expands several hostname, address, or CIDR specifications within one cap.
+///
+/// A single limit is enforced across every specification so several modest
+/// ranges cannot accidentally bypass the inventory safety boundary.
 ///
 /// # Errors
 ///
-/// Returns an error if the file cannot be read or its combined expansions exceed the limit.
-pub fn targets_from_file(path: &std::path::Path, max_hosts: usize) -> Result<Vec<String>, String> {
-    let source = std::fs::read_to_string(path)
-        .map_err(|error| format!("could not read target list: {error}"))?;
+/// Returns an error when no specification is supplied or their combined
+/// expansion exceeds `max_hosts`.
+pub fn expand_target_specs(
+    specifications: &[String],
+    max_hosts: usize,
+) -> Result<Vec<String>, String> {
     let mut targets = Vec::new();
-    for item in source
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-    {
+    for specification in specifications {
         let remaining = max_hosts
             .checked_sub(targets.len())
             .ok_or_else(|| format!("target list exceeds the Noxmap limit of {max_hosts}"))?;
@@ -98,12 +99,35 @@ pub fn targets_from_file(path: &std::path::Path, max_hosts: usize) -> Result<Vec
                 "target list exceeds the Noxmap limit of {max_hosts}"
             ));
         }
-        targets.extend(expand_cidr(item, remaining)?);
+        targets.extend(expand_cidr(specification, remaining)?);
     }
     if targets.is_empty() {
-        return Err("target list contains no usable targets".into());
+        return Err("no target specifications were supplied".into());
     }
     Ok(targets)
+}
+
+/// Reads a newline-delimited inventory. Empty lines and `#` comments are ignored.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read or its combined expansions exceed the limit.
+pub fn targets_from_file(path: &std::path::Path, max_hosts: usize) -> Result<Vec<String>, String> {
+    let source = std::fs::read_to_string(path)
+        .map_err(|error| format!("could not read target list: {error}"))?;
+    let specifications = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    expand_target_specs(&specifications, max_hosts).map_err(|error| {
+        if error == "no target specifications were supplied" {
+            "target list contains no usable targets".into()
+        } else {
+            error
+        }
+    })
 }
 
 /// Reads newline-delimited exclusion expressions. Expressions may be an exact
@@ -237,6 +261,30 @@ mod tests {
     fn bounds_large_cidrs_in_both_address_families() {
         assert!(expand_cidr("192.0.2.0/24", 8).is_err());
         assert!(expand_cidr("fd00::/64", 8).is_err());
+    }
+
+    #[test]
+    fn expands_multiple_specs_under_one_limit() {
+        let targets = expand_target_specs(
+            &[
+                "192.0.2.0/31".into(),
+                "fd00::/127".into(),
+                "router.local".into(),
+            ],
+            5,
+        )
+        .unwrap();
+        assert_eq!(
+            targets,
+            vec![
+                "192.0.2.0",
+                "192.0.2.1",
+                "fd00::",
+                "fd00::1",
+                "router.local"
+            ]
+        );
+        assert!(expand_target_specs(&["192.0.2.0/31".into(), "fd00::/127".into()], 3).is_err());
     }
 
     #[test]
