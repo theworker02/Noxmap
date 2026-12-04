@@ -112,7 +112,7 @@ fn execute_command(command: String, command_args: Vec<String>) -> Result<(), Str
             Ok(())
         }
         "discover" => {
-            let target = args.next().ok_or("a target or IPv4 CIDR is required")?;
+            let target = args.next().ok_or("a target or IP CIDR is required")?;
             let (options, policy, ..) = scan_arguments(args)?;
             for target in expand_cidr(&target, 256)? {
                 let result = discover(&Scanner::new(policy), &target, options.ports.clone())?;
@@ -249,7 +249,7 @@ fn diff_arguments(arguments: impl Iterator<Item = String>) -> Result<String, Str
     Ok(state_dir)
 }
 
-/// Splits scan options from one target, a bounded IPv4 CIDR, or a Nmap-style
+/// Splits scan options from one target, a bounded IPv4/IPv6 CIDR, or a Nmap-style
 /// newline-delimited inventory supplied by `-iL`.
 fn command_targets(tokens: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
     let mut positional = Vec::new();
@@ -699,7 +699,7 @@ fn scan_or_watch(
 
 fn print_help() {
     println!(
-        "Noxmap — local-first network inventory\n\nUSAGE:\n  noxmap scan <target|ipv4-cidr> [scan options]\n  noxmap scan -iL <inventory.txt> [scan options]\n  noxmap watch <target> [scan options] [--interval-secs 60]\n  noxmap diff <target> [--state-dir .noxmap]\n  noxmap audit <baseline.noxbaseline> [--allow-public]\n  noxmap fingerprint <target> [scan options]\n  noxmap topology <target>\n  noxmap script <file.nox> <target> [scan options]\n  noxmap api [loopback-port]\n  noxmap -sT <target> [-p <ports>] [--open] [-oN|-oX|-oG|-oJ <file> | -oA <prefix>]\n\nSCAN OPTIONS: --ports 22,80,443 --timeout-ms 800 --concurrency 32 --state-dir .noxmap --json --allow-public\nTARGET INPUT: IPv4 CIDR and -iL inventories are bounded to 256 targets. Use --exclude <host-or-cidr> or --excludefile <path> to remove authorized inventory entries."
+        "Noxmap — local-first network inventory\n\nUSAGE:\n  noxmap scan <target|ip-cidr> [scan options]\n  noxmap scan -iL <inventory.txt> [scan options]\n  noxmap watch <target> [scan options] [--interval-secs 60]\n  noxmap diff <target> [--state-dir .noxmap]\n  noxmap audit <baseline.noxbaseline> [--allow-public]\n  noxmap fingerprint <target> [scan options]\n  noxmap topology <target>\n  noxmap script <file.nox> <target> [scan options]\n  noxmap api [loopback-port]\n  noxmap -sT <target> [-p <ports>] [--open] [-oN|-oX|-oG|-oJ <file> | -oA <prefix>]\n\nSCAN OPTIONS: --ports 22,80,443 --timeout-ms 800 --concurrency 32 --state-dir .noxmap --json --allow-public\nTARGET INPUT: IPv4/IPv6 CIDRs and -iL inventories are bounded to 256 targets. Use --exclude <host-or-cidr> or --excludefile <path> to remove authorized inventory entries."
     );
 }
 fn print_human(snapshot: &noxmap::ScanSnapshot) {
