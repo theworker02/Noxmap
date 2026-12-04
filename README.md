@@ -40,6 +40,7 @@ Nmap distributes Ncat as a separate networking companion. Noxmap now includes an
 
 ```powershell
 cargo run --bin noxcat -- 127.0.0.1 80 --send "HEAD / HTTP/1.0`r`n`r`n"
+cargo run --bin noxcat -- ::1 80 --no-read
 cargo run --bin noxcat -- example.com 443 --allow-public --timeout-ms 1500 --no-read
 ```
 
@@ -49,6 +50,7 @@ Nmap also contains Nping. Noxmap's original `noxping` is a bounded TCP reachabil
 
 ```powershell
 cargo run --bin noxping -- 127.0.0.1 443 --count 4
+cargo run --bin noxping -- ::1 443 --count 2
 cargo run --bin noxping -- example.com 443 --count 3 --allow-public
 ```
 
