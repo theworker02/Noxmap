@@ -7,7 +7,9 @@ use noxmap::report;
 use noxmap::scanner::{PortState, parse_ports, top_tcp_ports};
 use noxmap::scripting::{parse_script, run_script};
 use noxmap::storage::SnapshotStore;
-use noxmap::targets::{apply_exclusions, exclusions_from_file, expand_cidr, targets_from_file};
+use noxmap::targets::{
+    apply_exclusions, exclusions_from_file, expand_cidr, expand_target_specs, targets_from_file,
+};
 use noxmap::topology::{SystemTopologyProvider, TopologyProvider};
 use noxmap::{ScanOptions, ScanPolicy, Scanner};
 use std::env;
@@ -25,7 +27,7 @@ enum ReportFormat {
 
 #[derive(Default)]
 struct CompatConfig {
-    target: Option<String>,
+    targets: Vec<String>,
     inventory: Option<String>,
     options: ScanOptions,
     policy: ScanPolicy,
@@ -249,7 +251,7 @@ fn diff_arguments(arguments: impl Iterator<Item = String>) -> Result<String, Str
     Ok(state_dir)
 }
 
-/// Splits scan options from one target, a bounded IPv4/IPv6 CIDR, or a Nmap-style
+/// Splits scan options from target specifications, bounded IPv4/IPv6 CIDRs, or a Nmap-style
 /// newline-delimited inventory supplied by `-iL`.
 fn command_targets(tokens: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
     let mut positional = Vec::new();
@@ -299,23 +301,20 @@ fn command_targets(tokens: &[String]) -> Result<(Vec<String>, Vec<String>), Stri
         }
         index += 1;
     }
-    if list_file.is_some() && !positional.is_empty() {
-        return Err("provide either a target or -iL inventory, not both".into());
-    }
-    if positional.len() > 1 {
-        return Err(
-            "exactly one target is supported; put multiple targets in an -iL inventory".into(),
-        );
-    }
-    let targets = if let Some(path) = list_file {
+    let mut targets = if let Some(path) = list_file {
         targets_from_file(std::path::Path::new(&path), 256)?
     } else {
-        let target = positional
-            .into_iter()
-            .next()
-            .ok_or("a target or -iL inventory is required")?;
-        expand_cidr(&target, 256)?
+        Vec::new()
     };
+    if !positional.is_empty() {
+        let remaining = 256_usize
+            .checked_sub(targets.len())
+            .ok_or("target list exceeds the Noxmap limit of 256")?;
+        targets.extend(expand_target_specs(&positional, remaining)?);
+    }
+    if targets.is_empty() {
+        return Err("a target or -iL inventory is required".into());
+    }
     Ok((apply_exclusions(targets, &exclusions)?, scan_args))
 }
 
@@ -460,13 +459,7 @@ fn parse_compat_config(tokens: &[String]) -> Result<CompatConfig, String> {
             value if value.starts_with('-') => {
                 return Err(format!("unsupported compatibility option: {value}"));
             }
-            value => {
-                if config.target.replace(value.to_string()).is_some() {
-                    return Err(
-                        "exactly one target is supported per compatibility invocation".into(),
-                    );
-                }
-            }
+            value => config.targets.push(value.to_string()),
         }
         index += 1;
     }
@@ -474,14 +467,20 @@ fn parse_compat_config(tokens: &[String]) -> Result<CompatConfig, String> {
 }
 
 fn compat_targets(config: &CompatConfig) -> Result<Vec<String>, String> {
-    if config.inventory.is_some() && config.target.is_some() {
-        return Err("provide either a target or -iL inventory, not both".into());
-    }
-    let targets = if let Some(path) = &config.inventory {
+    let mut targets = if let Some(path) = &config.inventory {
         targets_from_file(std::path::Path::new(&path), 256)?
     } else {
-        expand_cidr(config.target.as_deref().ok_or("a target is required")?, 256)?
+        Vec::new()
     };
+    if !config.targets.is_empty() {
+        let remaining = 256_usize
+            .checked_sub(targets.len())
+            .ok_or("target list exceeds the Noxmap limit of 256")?;
+        targets.extend(expand_target_specs(&config.targets, remaining)?);
+    }
+    if targets.is_empty() {
+        return Err("a target is required".into());
+    }
     let targets = apply_exclusions(targets, &config.exclusions)?;
     Ok(targets)
 }
@@ -727,7 +726,7 @@ fn print_human(snapshot: &noxmap::ScanSnapshot) {
 }
 #[cfg(test)]
 mod tests {
-    use super::{command_targets, parse_compat_config, visible_snapshot};
+    use super::{command_targets, compat_targets, parse_compat_config, visible_snapshot};
     use noxmap::scanner::{PortResult, PortState, ScanSnapshot};
 
     #[test]
@@ -736,6 +735,30 @@ mod tests {
         let (targets, options) = command_targets(&arguments).expect("CIDR target should parse");
         assert_eq!(targets.len(), 4);
         assert_eq!(options, vec!["--ports", "80,443"]);
+    }
+
+    #[test]
+    fn combines_positional_targets_and_inventory_semantics() {
+        let arguments = vec![
+            "127.0.0.1".into(),
+            "::1".into(),
+            "192.0.2.0/31".into(),
+            "--ports".into(),
+            "80".into(),
+        ];
+        let (targets, options) = command_targets(&arguments).expect("targets should parse");
+        assert_eq!(targets, vec!["127.0.0.1", "::1", "192.0.2.0", "192.0.2.1"]);
+        assert_eq!(options, vec!["--ports", "80"]);
+
+        let config = parse_compat_config(&[
+            "-sT".into(),
+            "127.0.0.1".into(),
+            "::1".into(),
+            "-p".into(),
+            "80".into(),
+        ])
+        .expect("compatibility targets should parse");
+        assert_eq!(compat_targets(&config).unwrap(), vec!["127.0.0.1", "::1"]);
     }
 
     #[test]
