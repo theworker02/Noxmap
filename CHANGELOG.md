@@ -6,6 +6,8 @@
   exclusions, and correctly bracket IPv6 literals for TCP resolution.
 - Share IPv6-aware socket target formatting across the scanner, `noxcat`, and
   `noxping`, so every TCP companion accepts IPv6 literals.
+- Accept multiple hostname/IP/CIDR target specifications alongside an `-iL`
+  inventory in native and compatibility scans, with one combined 256-target cap.
 
 - Add an original Noxmap wordmark, editable architecture and lifecycle SVG
   diagrams, verified-fact README badges, and a visual-capture policy.
