@@ -131,9 +131,10 @@ noxmap -sT 127.0.0.1 -p 80,443 -oG .\scan.grep
 noxmap -sT -iL .\inventory.txt -p 80,443 -oJ .\scan.json
 noxmap -sT -iL .\inventory.txt -p 80,443 -oA .\inventory
 noxmap -sT 127.0.0.1 -p 22,80,443 --open
+noxmap -sT 127.0.0.1 -p 22,80,443 -oG .\inventory.grep --append-output
 ```
 
-Supported compatibility options are `-sT`, `-sV`, `-sL`, `-sn`, `-p`, `-F`, `--top-ports`, `-iL`, `--exclude`, `--excludefile`, `--open`, `-oN`, `-oX`, `-oG`, `-oJ`, and `-oA`. `-sL` performs a local target review after expansion and exclusions; it does not resolve names or open network connections. `--open` filters compatibility scan reports after collection so they contain only confirmed open ports; it never changes the scan itself. `-oA <prefix>` writes Noxmap's normal, XML, grepable, and JSON reports in one bundle (`<prefix>.nmap`, `.xml`, `.grep`, and `.json`) from one in-memory scan result or target-review result. `-F` selects Noxmap's maintained 100-port TCP profile, and `--top-ports N` selects its first `N` entries. `-sn` performs bounded TCP reachability checks and does not claim ARP, ICMP, or raw-packet discovery parity. In compatibility mode, service identification runs only when `-sV` is supplied. Unsupported scan families fail explicitly rather than being silently replaced with a different operation.
+Supported compatibility options are `-sT`, `-sV`, `-sL`, `-sn`, `-p`, `-F`, `--top-ports`, `-iL`, `--exclude`, `--excludefile`, `--open`, `--append-output`, `-oN`, `-oX`, `-oG`, `-oJ`, and `-oA`. `-sL` performs a local target review after expansion and exclusions; it does not resolve names or open network connections. `--open` filters compatibility scan reports after collection so they contain only confirmed open ports; it never changes the scan itself. `--append-output` safely appends normal (`-oN`) or grepable (`-oG`) records, but deliberately rejects XML, JSON, and `-oA` bundles because concatenating those document formats would be invalid. `-oA <prefix>` writes Noxmap's normal, XML, grepable, and JSON reports in one bundle (`<prefix>.nmap`, `.xml`, `.grep`, and `.json`) from one in-memory scan result or target-review result. `-F` selects Noxmap's maintained 100-port TCP profile, and `--top-ports N` selects its first `N` entries. `-sn` performs bounded TCP reachability checks and does not claim ARP, ICMP, or raw-packet discovery parity. In compatibility mode, service identification runs only when `-sV` is supplied. Unsupported scan families fail explicitly rather than being silently replaced with a different operation.
 
 ## What Noxmap does today
 
@@ -145,6 +146,7 @@ Supported compatibility options are `-sT`, `-sV`, `-sL`, `-sn`, `-p`, `-F`, `--t
 | Scope review | `-sL` lists the final authorized target set without DNS resolution or network connections, in normal, XML, grepable, or JSON output. |
 | Host discovery | Provides a bounded TCP reachability mode through `discover` and `-sn`; a connection refusal can prove a host responded. |
 | Reports | Prints human-readable output and supports a shared JSON schema from native `--json` and compatibility `-oJ`, plus normal (`-oN`), XML (`-oX`), and line-oriented grepable (`-oG`) reports. |
+| Report retention | `--append-output` appends only normal or grepable reports, preserving valid XML/JSON document boundaries by rejecting unsupported combinations. |
 | Monitoring and comparison | Saves local snapshots with their resolved address, emits changes during `watch`, and provides `diff` to compare the two most recent snapshots for a target. |
 | Desired-state assurance | Audits versioned `.noxbaseline` expectations and reports open/closed port drift. |
 | Local integration | Exposes a loopback-only HTTP API for local automation and a data-only `.nox` script format for constrained checks. |
