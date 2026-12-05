@@ -10,6 +10,8 @@
   inventory in native and compatibility scans, with one combined 256-target cap.
 - Add a no-connection `-sL` compatibility target-review mode with Noxmap normal,
   XML, grepable, JSON, and `-oA` bundle output.
+- Add format-safe `--append-output` for normal and grepable compatibility reports;
+  reject XML, JSON, and all-format bundles that would become invalid when appended.
 
 - Add an original Noxmap wordmark, editable architecture and lifecycle SVG
   diagrams, verified-fact README badges, and a visual-capture policy.
