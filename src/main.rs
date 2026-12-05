@@ -14,6 +14,7 @@ use noxmap::topology::{SystemTopologyProvider, TopologyProvider};
 use noxmap::{ScanOptions, ScanPolicy, Scanner};
 use std::env;
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::thread;
 use std::time::Duration;
 
@@ -25,6 +26,14 @@ enum ReportFormat {
     Json,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CompatMode {
+    #[default]
+    Connect,
+    Discovery,
+    List,
+}
+
 #[derive(Default)]
 struct CompatConfig {
     targets: Vec<String>,
@@ -34,9 +43,9 @@ struct CompatConfig {
     output: Option<(String, ReportFormat)>,
     output_all_prefix: Option<String>,
     exclusions: Vec<String>,
-    host_discovery: bool,
-    list_targets: bool,
+    mode: CompatMode,
     only_open: bool,
+    append_output: bool,
 }
 
 fn main() {
@@ -324,20 +333,18 @@ fn compat_scan(first: String, rest: Vec<String>) -> Result<(), String> {
     tokens.extend(rest);
     let config = parse_compat_config(&tokens)?;
     let targets = compat_targets(&config)?;
-    if config.list_targets && config.host_discovery {
-        return Err("choose either -sL target listing or -sn host discovery".into());
-    }
-    if config.list_targets && config.only_open {
+    if config.mode == CompatMode::List && config.only_open {
         return Err("--open is not available for -sL target listing".into());
     }
-    if config.host_discovery && config.only_open {
+    if config.mode == CompatMode::Discovery && config.only_open {
         return Err("--open is only available for TCP connect scans, not -sn discovery".into());
     }
+    validate_append_output(&config)?;
     if let Some(prefix) = &config.output_all_prefix {
-        if config.host_discovery {
+        if config.mode == CompatMode::Discovery {
             return Err("-oA is not available for -sn yet; use -oN or -oG".into());
         }
-        if config.list_targets {
+        if config.mode == CompatMode::List {
             write_all_target_list_reports(prefix, &targets)?;
             println!("wrote Noxmap target list bundle with prefix {prefix}");
             return Ok(());
@@ -351,16 +358,15 @@ fn compat_scan(first: String, rest: Vec<String>) -> Result<(), String> {
         println!("wrote Noxmap report bundle with prefix {prefix}");
         return Ok(());
     }
-    let rendered = if config.list_targets {
+    let rendered = if config.mode == CompatMode::List {
         render_target_list_reports(&config, &targets)
-    } else if config.host_discovery {
+    } else if config.mode == CompatMode::Discovery {
         render_discovery_reports(&config, &targets)?
     } else {
         render_compat_reports(&config, &targets)?
     };
     if let Some((path, _)) = config.output {
-        std::fs::write(&path, rendered)
-            .map_err(|error| format!("could not write report: {error}"))?;
+        write_report(&path, &rendered, config.append_output)?;
     } else {
         print!("{rendered}");
     }
@@ -377,10 +383,11 @@ fn parse_compat_config(tokens: &[String]) -> Result<CompatConfig, String> {
     while index < tokens.len() {
         match tokens[index].as_str() {
             "-sT" | "--connect" => {}
-            "-sn" | "--host-discovery" => config.host_discovery = true,
-            "-sL" | "--list-targets" => config.list_targets = true,
+            "-sn" | "--host-discovery" => set_compat_mode(&mut config, CompatMode::Discovery)?,
+            "-sL" | "--list-targets" => set_compat_mode(&mut config, CompatMode::List)?,
             "-sV" | "--service-version" => config.options.identify_services = true,
             "--open" => config.only_open = true,
+            "--append-output" => config.append_output = true,
             "-F" | "--fast" => config.options.ports = top_tcp_ports(100)?,
             "--top-ports" => {
                 index += 1;
@@ -510,6 +517,47 @@ fn set_single_output(
     }
     config.output = Some((path, format));
     Ok(())
+}
+
+fn set_compat_mode(config: &mut CompatConfig, mode: CompatMode) -> Result<(), String> {
+    if config.mode != CompatMode::Connect && config.mode != mode {
+        return Err(
+            "choose exactly one of TCP connect scanning, -sn host discovery, or -sL target listing"
+                .into(),
+        );
+    }
+    config.mode = mode;
+    Ok(())
+}
+
+fn validate_append_output(config: &CompatConfig) -> Result<(), String> {
+    if !config.append_output {
+        return Ok(());
+    }
+    if config.output_all_prefix.is_some() {
+        return Err("--append-output cannot be used with -oA because XML and JSON bundles must remain single documents".into());
+    }
+    match config.output.as_ref().map(|(_, format)| format) {
+        Some(ReportFormat::Normal | ReportFormat::Grepable) => Ok(()),
+        Some(ReportFormat::Xml | ReportFormat::Json) => Err(
+            "--append-output supports only -oN or -oG; appending XML or JSON would create an invalid document".into(),
+        ),
+        None => Err("--append-output requires -oN or -oG".into()),
+    }
+}
+
+fn write_report(path: &str, contents: &str, append: bool) -> Result<(), String> {
+    if append {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|error| format!("could not open report for append: {error}"))?;
+        file.write_all(contents.as_bytes())
+            .map_err(|error| format!("could not append report: {error}"))
+    } else {
+        std::fs::write(path, contents).map_err(|error| format!("could not write report: {error}"))
+    }
 }
 
 fn write_all_reports(prefix: &str, snapshots: &[noxmap::ScanSnapshot]) -> Result<(), String> {
@@ -764,8 +812,8 @@ fn print_human(snapshot: &noxmap::ScanSnapshot) {
 #[cfg(test)]
 mod tests {
     use super::{
-        command_targets, compat_targets, parse_compat_config, render_target_list_reports,
-        visible_snapshot,
+        CompatMode, command_targets, compat_targets, parse_compat_config,
+        render_target_list_reports, validate_append_output, visible_snapshot, write_report,
     };
     use noxmap::scanner::{PortResult, PortState, ScanSnapshot};
 
@@ -845,11 +893,12 @@ mod tests {
             "127.0.0.1".into(),
         ])
         .expect("host-discovery command should parse");
-        assert!(config.host_discovery);
+        assert_eq!(config.mode, CompatMode::Discovery);
         assert_eq!(
             config.output.expect("output should be present").0,
             "discovery.grep"
         );
+        assert!(parse_compat_config(&["-sL".into(), "-sn".into(), "127.0.0.1".into()]).is_err());
     }
 
     #[test]
@@ -862,7 +911,7 @@ mod tests {
             "targets.json".into(),
         ])
         .expect("list scan should parse");
-        assert!(config.list_targets);
+        assert_eq!(config.mode, CompatMode::List);
         let targets = compat_targets(&config).expect("list targets should expand");
         assert_eq!(
             render_target_list_reports(&config, &targets),
@@ -891,6 +940,44 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn appends_only_line_oriented_report_formats() {
+        let normal = parse_compat_config(&[
+            "-sT".into(),
+            "127.0.0.1".into(),
+            "-oN".into(),
+            "report.nmap".into(),
+            "--append-output".into(),
+        ])
+        .expect("normal append configuration should parse");
+        assert!(normal.append_output);
+        assert!(validate_append_output(&normal).is_ok());
+
+        let json = parse_compat_config(&[
+            "-sL".into(),
+            "127.0.0.1".into(),
+            "-oJ".into(),
+            "report.json".into(),
+            "--append-output".into(),
+        ])
+        .expect("JSON append configuration should parse before validation");
+        assert!(validate_append_output(&json).is_err());
+
+        let path = std::env::temp_dir().join(format!(
+            "noxmap-append-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock should be after Unix epoch")
+                .as_nanos()
+        ));
+        let output_path = path.to_string_lossy();
+        write_report(&output_path, "first\n", false).expect("initial report should write");
+        write_report(&output_path, "second\n", true).expect("report should append");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\nsecond\n");
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
