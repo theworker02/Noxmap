@@ -12,6 +12,8 @@
   XML, grepable, JSON, and `-oA` bundle output.
 - Add format-safe `--append-output` for normal and grepable compatibility reports;
   reject XML, JSON, and all-format bundles that would become invalid when appended.
+- Add `--exclude-ports` after explicit or maintained profile selection for native
+  and compatibility TCP-connect scans, rejecting empty final selections.
 
 - Add an original Noxmap wordmark, editable architecture and lifecycle SVG
   diagrams, verified-fact README badges, and a visual-capture policy.
