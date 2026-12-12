@@ -14,6 +14,8 @@
   reject XML, JSON, and all-format bundles that would become invalid when appended.
 - Add `--exclude-ports` after explicit or maintained profile selection for native
   and compatibility TCP-connect scans, rejecting empty final selections.
+- Add compatibility `--reason` normal-report labels for conservative TCP-connect
+  outcomes without claiming packet-level evidence.
 
 - Add an original Noxmap wordmark, editable architecture and lifecycle SVG
   diagrams, verified-fact README badges, and a visual-capture policy.
