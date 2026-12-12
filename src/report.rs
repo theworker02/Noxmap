@@ -3,26 +3,56 @@ use std::fmt::Write;
 
 #[must_use]
 pub fn normal(snapshot: &ScanSnapshot) -> String {
+    normal_with_reasons(snapshot, false)
+}
+
+/// Produces the normal report, optionally including conservative TCP-connect
+/// outcome labels for each port state.
+#[must_use]
+pub fn normal_with_reasons(snapshot: &ScanSnapshot, include_reasons: bool) -> String {
     let address = snapshot
         .resolved_address
         .map_or_else(|| "unresolved".into(), |item| item.ip().to_string());
-    let mut output = format!(
-        "Noxmap scan report for {} ({address})\nPORT      STATE       SERVICE      EVIDENCE\n",
-        snapshot.target
-    );
+    let mut output = if include_reasons {
+        format!(
+            "Noxmap scan report for {} ({address})\nPORT      STATE       SERVICE      REASON                 EVIDENCE\n",
+            snapshot.target
+        )
+    } else {
+        format!(
+            "Noxmap scan report for {} ({address})\nPORT      STATE       SERVICE      EVIDENCE\n",
+            snapshot.target
+        )
+    };
     for port in &snapshot.ports {
-        let _ = writeln!(
-            output,
-            "{}/tcp {:<11} {:<12} {}",
-            port.port,
-            state_name(&port.state),
-            port.service
-                .as_ref()
-                .map_or("unknown", |service| service.name.as_str()),
-            port.service
-                .as_ref()
-                .map_or("", |service| service.evidence.as_str())
-        );
+        let service = port
+            .service
+            .as_ref()
+            .map_or("unknown", |service| service.name.as_str());
+        let evidence = port
+            .service
+            .as_ref()
+            .map_or("", |service| service.evidence.as_str());
+        if include_reasons {
+            let _ = writeln!(
+                output,
+                "{}/tcp {:<11} {:<12} {:<22} {}",
+                port.port,
+                state_name(&port.state),
+                service,
+                state_reason(&port.state),
+                evidence
+            );
+        } else {
+            let _ = writeln!(
+                output,
+                "{}/tcp {:<11} {:<12} {}",
+                port.port,
+                state_name(&port.state),
+                service,
+                evidence
+            );
+        }
     }
     output
 }
@@ -182,6 +212,18 @@ pub fn state_name(state: &PortState) -> &'static str {
         PortState::Unresolved => "unresolved",
     }
 }
+
+/// Names the conservative local TCP-connect outcome behind a state.
+#[must_use]
+pub fn state_reason(state: &PortState) -> &'static str {
+    match state {
+        PortState::Open => "connection-established",
+        PortState::Closed => "connection-refused",
+        PortState::Filtered => "connection-timeout",
+        PortState::Unreachable => "network-or-host-unreachable",
+        PortState::Unresolved => "connection-error",
+    }
+}
 fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -285,6 +327,23 @@ mod tests {
             "{\"schema\":1,\"mode\":\"list\",\"targets\":[\"127.0.0.1\",\"host\\\"name\"]}\n"
         );
         assert!(target_list_xml(&targets).contains("host&quot;name"));
+    }
+
+    #[test]
+    fn normal_reason_view_explains_connect_outcomes() {
+        let snapshot = ScanSnapshot {
+            target: "loopback".into(),
+            resolved_address: None,
+            scanned_at_unix_ms: 0,
+            ports: vec![crate::scanner::PortResult {
+                port: 22,
+                state: PortState::Closed,
+                latency_ms: None,
+                service: None,
+            }],
+        };
+        assert!(normal_with_reasons(&snapshot, true).contains("connection-refused"));
+        assert!(!normal(&snapshot).contains("connection-refused"));
     }
 }
 
