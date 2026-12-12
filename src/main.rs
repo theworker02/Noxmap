@@ -4,7 +4,7 @@ use noxmap::discovery::{HostStatus, discover};
 use noxmap::fingerprint::infer_from_services;
 use noxmap::monitoring::diff;
 use noxmap::report;
-use noxmap::scanner::{PortState, parse_ports, top_tcp_ports};
+use noxmap::scanner::{PortState, exclude_ports, parse_ports, top_tcp_ports};
 use noxmap::scripting::{parse_script, run_script};
 use noxmap::storage::SnapshotStore;
 use noxmap::targets::{
@@ -43,6 +43,7 @@ struct CompatConfig {
     output: Option<(String, ReportFormat)>,
     output_all_prefix: Option<String>,
     exclusions: Vec<String>,
+    excluded_ports: Vec<u16>,
     mode: CompatMode,
     only_open: bool,
     append_output: bool,
@@ -295,8 +296,8 @@ fn command_targets(tokens: &[String]) -> Result<(Vec<String>, Vec<String>), Stri
                         .ok_or("--excludefile requires a file path")?,
                 ))?);
             }
-            "--ports" | "--top-ports" | "--timeout-ms" | "--concurrency" | "--interval-secs"
-            | "--state-dir" => {
+            "--ports" | "--top-ports" | "--exclude-ports" | "--timeout-ms" | "--concurrency"
+            | "--interval-secs" | "--state-dir" => {
                 scan_args.push(tokens[index].clone());
                 index += 1;
                 scan_args.push(
@@ -403,6 +404,14 @@ fn parse_compat_config(tokens: &[String]) -> Result<CompatConfig, String> {
                 config.options.ports =
                     parse_ports(tokens.get(index).ok_or("-p requires a value")?)?;
             }
+            "--exclude-ports" => {
+                index += 1;
+                config.excluded_ports.extend(parse_ports(
+                    tokens
+                        .get(index)
+                        .ok_or("--exclude-ports requires a value")?,
+                )?);
+            }
             "-oN" => {
                 index += 1;
                 set_single_output(
@@ -484,6 +493,9 @@ fn parse_compat_config(tokens: &[String]) -> Result<CompatConfig, String> {
             value => config.targets.push(value.to_string()),
         }
         index += 1;
+    }
+    if !config.excluded_ports.is_empty() {
+        exclude_ports(&mut config.options.ports, &config.excluded_ports)?;
     }
     Ok(config)
 }
@@ -704,6 +716,7 @@ fn scan_arguments(
     let mut state_dir = ".noxmap".into();
     let mut json = false;
     let mut interval = 60;
+    let mut excluded_ports = Vec::new();
     let mut args = arguments;
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -717,6 +730,11 @@ fn scan_arguments(
                     .parse()
                     .map_err(|_| "--top-ports must be a number")?;
                 options.ports = top_tcp_ports(count)?;
+            }
+            "--exclude-ports" => {
+                excluded_ports.extend(parse_ports(
+                    &args.next().ok_or("--exclude-ports requires a value")?,
+                )?);
             }
             "--timeout-ms" => {
                 options.timeout = Duration::from_millis(
@@ -745,6 +763,9 @@ fn scan_arguments(
             "--json" => json = true,
             _ => return Err(format!("unknown option: {flag}")),
         }
+    }
+    if !excluded_ports.is_empty() {
+        exclude_ports(&mut options.ports, &excluded_ports)?;
     }
     Ok((options, policy, state_dir, json, interval))
 }
@@ -813,7 +834,8 @@ fn print_human(snapshot: &noxmap::ScanSnapshot) {
 mod tests {
     use super::{
         CompatMode, command_targets, compat_targets, parse_compat_config,
-        render_target_list_reports, validate_append_output, visible_snapshot, write_report,
+        render_target_list_reports, scan_arguments, validate_append_output, visible_snapshot,
+        write_report,
     };
     use noxmap::scanner::{PortResult, PortState, ScanSnapshot};
 
@@ -882,6 +904,27 @@ mod tests {
                 .expect("versioned fast command should parse");
         assert!(versioned.options.identify_services);
         assert_eq!(versioned.options.ports.len(), 100);
+    }
+
+    #[test]
+    fn excludes_ports_after_cli_profile_selection() {
+        let config = parse_compat_config(&[
+            "-sT".into(),
+            "-F".into(),
+            "--exclude-ports".into(),
+            "80,443".into(),
+            "127.0.0.1".into(),
+        ])
+        .expect("fast profile exclusion should parse");
+        assert_eq!(config.options.ports.len(), 98);
+        assert!(!config.options.ports.contains(&80));
+        assert!(!config.options.ports.contains(&443));
+
+        let (options, ..) =
+            scan_arguments(vec!["--exclude-ports".into(), "22,80".into()].into_iter())
+                .expect("native port exclusion should parse");
+        assert!(!options.ports.contains(&22));
+        assert!(!options.ports.contains(&80));
     }
 
     #[test]
