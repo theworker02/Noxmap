@@ -47,6 +47,7 @@ struct CompatConfig {
     mode: CompatMode,
     only_open: bool,
     append_output: bool,
+    show_reasons: bool,
 }
 
 fn main() {
@@ -388,6 +389,7 @@ fn parse_compat_config(tokens: &[String]) -> Result<CompatConfig, String> {
             "-sL" | "--list-targets" => set_compat_mode(&mut config, CompatMode::List)?,
             "-sV" | "--service-version" => config.options.identify_services = true,
             "--open" => config.only_open = true,
+            "--reason" => config.show_reasons = true,
             "--append-output" => config.append_output = true,
             "-F" | "--fast" => config.options.ports = top_tcp_ports(100)?,
             "--top-ports" => {
@@ -645,7 +647,7 @@ fn render_compat_reports(config: &CompatConfig, targets: &[String]) -> Result<St
             Some(ReportFormat::Xml) => report::xml(&snapshot),
             Some(ReportFormat::Grepable) => report::grepable(&snapshot),
             Some(ReportFormat::Json) => unreachable!("JSON reports return above"),
-            _ => report::normal(&snapshot),
+            _ => report::normal_with_reasons(&snapshot, config.show_reasons),
         };
         rendered.push_str(&report);
     }
@@ -1025,9 +1027,15 @@ mod tests {
 
     #[test]
     fn compatibility_open_filter_keeps_only_open_ports() {
-        let config = parse_compat_config(&["-sT".into(), "--open".into(), "127.0.0.1".into()])
-            .expect("open filter should parse");
+        let config = parse_compat_config(&[
+            "-sT".into(),
+            "--open".into(),
+            "--reason".into(),
+            "127.0.0.1".into(),
+        ])
+        .expect("open filter should parse");
         assert!(config.only_open);
+        assert!(config.show_reasons);
         let visible = visible_snapshot(
             &ScanSnapshot {
                 target: "loopback".into(),
