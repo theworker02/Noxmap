@@ -103,6 +103,8 @@ noxmap diff <target> [--state-dir .noxmap]
 
 Port specifications accept comma-separated ports and inclusive ranges, for example `22,80,443,8000-8100`. The default is a small inventory-oriented set of common TCP services.
 
+Use `--exclude-ports <spec>` to remove ports after selecting the default set, an explicit list, `-F`, or `--top-ports`. Noxmap refuses an empty final port set.
+
 Target inputs accept one or more hostname/IP addresses, bounded IPv4 or IPv6 CIDRs, and a newline-delimited `-iL` inventory in the same invocation. Empty lines and lines beginning with `#` are ignored. The combined CIDR and inventory expansion is capped at 256 targets so an accidental broad range cannot trigger an uncontrolled scan. `watch` deliberately remains one-target-per-process so each saved change history is unambiguous.
 
 Use exclusions to keep known or out-of-scope devices out of an otherwise authorized inventory. Exact hostnames/IP addresses and IPv4 or IPv6 CIDRs are supported. An exclusion list uses the same newline-and-comment convention as an input inventory.
@@ -112,6 +114,7 @@ cargo run -- scan -iL .\inventory.txt --exclude 192.168.50.0/24
 cargo run -- scan -iL .\inventory.txt --excludefile .\out-of-scope.txt
 cargo run -- scan fd00::/126 --ports 22,443 --exclude fd00::2
 cargo run -- scan 127.0.0.1 ::1 192.168.50.0/30 --ports 22,443
+cargo run -- scan 127.0.0.1 --top-ports 20 --exclude-ports 80,443
 ```
 
 ### TCP-connect compatibility invocation
@@ -119,7 +122,7 @@ cargo run -- scan 127.0.0.1 ::1 192.168.50.0/30 --ports 22,443
 For familiar operator workflows, Noxmap accepts a deliberately small compatibility subset. These forms select Noxmap's own TCP-connect engine; they do not invoke or bundle Nmap.
 
 ```powershell
-noxmap -sT 127.0.0.1 -p 22,80,443
+noxmap -sT 127.0.0.1 -p 22,80,443 --exclude-ports 80
 noxmap -sT 127.0.0.1 ::1 192.168.50.0/30 -p 22,443
 noxmap -sL 127.0.0.1 ::1 192.168.50.0/30 -oJ .\authorized-targets.json
 noxmap -sT -F 127.0.0.1
@@ -134,13 +137,14 @@ noxmap -sT 127.0.0.1 -p 22,80,443 --open
 noxmap -sT 127.0.0.1 -p 22,80,443 -oG .\inventory.grep --append-output
 ```
 
-Supported compatibility options are `-sT`, `-sV`, `-sL`, `-sn`, `-p`, `-F`, `--top-ports`, `-iL`, `--exclude`, `--excludefile`, `--open`, `--append-output`, `-oN`, `-oX`, `-oG`, `-oJ`, and `-oA`. `-sL` performs a local target review after expansion and exclusions; it does not resolve names or open network connections. `--open` filters compatibility scan reports after collection so they contain only confirmed open ports; it never changes the scan itself. `--append-output` safely appends normal (`-oN`) or grepable (`-oG`) records, but deliberately rejects XML, JSON, and `-oA` bundles because concatenating those document formats would be invalid. `-oA <prefix>` writes Noxmap's normal, XML, grepable, and JSON reports in one bundle (`<prefix>.nmap`, `.xml`, `.grep`, and `.json`) from one in-memory scan result or target-review result. `-F` selects Noxmap's maintained 100-port TCP profile, and `--top-ports N` selects its first `N` entries. `-sn` performs bounded TCP reachability checks and does not claim ARP, ICMP, or raw-packet discovery parity. In compatibility mode, service identification runs only when `-sV` is supplied. Unsupported scan families fail explicitly rather than being silently replaced with a different operation.
+Supported compatibility options are `-sT`, `-sV`, `-sL`, `-sn`, `-p`, `-F`, `--top-ports`, `--exclude-ports`, `-iL`, `--exclude`, `--excludefile`, `--open`, `--append-output`, `-oN`, `-oX`, `-oG`, `-oJ`, and `-oA`. `-sL` performs a local target review after expansion and exclusions; it does not resolve names or open network connections. `--exclude-ports` removes ports after profile/list selection and refuses an empty result. `--open` filters compatibility scan reports after collection so they contain only confirmed open ports; it never changes the scan itself. `--append-output` safely appends normal (`-oN`) or grepable (`-oG`) records, but deliberately rejects XML, JSON, and `-oA` bundles because concatenating those document formats would be invalid. `-oA <prefix>` writes Noxmap's normal, XML, grepable, and JSON reports in one bundle (`<prefix>.nmap`, `.xml`, `.grep`, and `.json`) from one in-memory scan result or target-review result. `-F` selects Noxmap's maintained 100-port TCP profile, and `--top-ports N` selects its first `N` entries. `-sn` performs bounded TCP reachability checks and does not claim ARP, ICMP, or raw-packet discovery parity. In compatibility mode, service identification runs only when `-sV` is supplied. Unsupported scan families fail explicitly rather than being silently replaced with a different operation.
 
 ## What Noxmap does today
 
 | Capability | Behavior |
 | --- | --- |
 | TCP port inventory | Performs bounded, concurrent TCP connection attempts and reports open, closed, filtered, unreachable, or unresolved outcomes where the operating system exposes enough information. |
+| Port selection | Accepts explicit ranges and maintained fast/top-port profiles, then applies `--exclude-ports` before scanning. |
 | Service identification | Uses a restrained original probe set for HTTP, FTP, SMTP, POP3, IMAP, Redis, memcached, and banner-first SSH/VNC/AMQP services, then records short protocol evidence, cautiously parsed product/version fields when a banner supplies them, or a well-known-port hint. Native scans identify by default; the compatibility command requires `-sV`. It does not run arbitrary payloads, credentials, or another project's probe database. |
 | Target handling | Accepts multiple hostname/IP specifications, capped IPv4 or IPv6 CIDRs, and an `-iL` inventory together. Target lists can remove exact hosts and IPv4/IPv6 CIDRs with exclusions. |
 | Scope review | `-sL` lists the final authorized target set without DNS resolution or network connections, in normal, XML, grepable, or JSON output. |
