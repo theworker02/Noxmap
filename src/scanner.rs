@@ -213,6 +213,24 @@ pub fn parse_ports(input: &str) -> Result<Vec<u16>, String> {
     Ok(ports)
 }
 
+/// Removes explicitly excluded ports from an already-selected TCP port set.
+///
+/// This is deliberately applied after parsing an explicit list or selecting a
+/// maintained profile, so command-line option ordering cannot bypass an
+/// exclusion. An empty result is rejected rather than running a scan that does
+/// no useful work.
+///
+/// # Errors
+///
+/// Returns an error when every selected port is excluded.
+pub fn exclude_ports(ports: &mut Vec<u16>, exclusions: &[u16]) -> Result<(), String> {
+    ports.retain(|port| !exclusions.contains(port));
+    if ports.is_empty() {
+        return Err("every selected port was excluded".into());
+    }
+    Ok(())
+}
+
 /// Returns the requested number of ports from Noxmap's curated TCP profile.
 ///
 /// # Errors
@@ -239,6 +257,13 @@ mod tests {
     #[test]
     fn rejects_invalid_ranges() {
         assert!(parse_ports("10-2").is_err());
+    }
+    #[test]
+    fn excludes_ports_after_selection() {
+        let mut ports = vec![22, 80, 443];
+        exclude_ports(&mut ports, &[80]).unwrap();
+        assert_eq!(ports, vec![22, 443]);
+        assert!(exclude_ports(&mut ports, &[22, 443]).is_err());
     }
     #[test]
     fn classifies_connection_refusal_as_closed() {
